@@ -41,6 +41,11 @@ void RadioLibWrapper::begin() {
   // start average out some samples
   _num_floor_samples = 0;
   _floor_sample_sum = 0;
+#ifdef ENABLE_NEUROLORA
+  neurolora_combiner_init(&_nl_combiner);
+  n_nl_hard = n_nl_nn_single = n_nl_nn_multi = 0;
+  Serial.println("[NeuroLoRa] Dual-mode 3.43KB int8 Micro-NN + blind multi-frame combiner READY");
+#endif
 }
 
 uint32_t RadioLibWrapper::getRngSeed() {
@@ -132,16 +137,60 @@ int RadioLibWrapper::recvRaw(uint8_t* bytes, int sz) {
     if (len > 0) {
       if (len > sz) { len = sz; }
       int err = _radio->readData(bytes, len);
-      if (err == RADIOLIB_ERR_NONE && !lastRxHadCRC()) {
-        err = RADIOLIB_ERR_LORA_HEADER_DAMAGED;  // header says no CRC, so the payload was never checked
-      }
-      if (err != RADIOLIB_ERR_NONE) {
-        MESH_DEBUG_PRINTLN("RadioLibWrapper: error: readData(%d)", err);
-        len = 0;
-        n_recv_errors++;
-      } else {
-      //  Serial.print("  readData() -> "); Serial.println(len);
-        n_recv++;
+#ifdef ENABLE_NEUROLORA
+      if (err == RADIOLIB_ERR_NONE && !lastRxHadCRC() && len == NEUROLORA_FRAME_BYTES) {
+        uint8_t nl_out[NEUROLORA_PAYLOAD_BYTES];
+        uint8_t copies = 0;
+        float snr_db = getLastSNR();
+        float rssi_dbm = getLastRSSI();
+        uint32_t t0 = micros();
+        neurolora_status_t st = neurolora_combiner_push(&_nl_combiner, bytes, snr_db, nl_out, &copies);
+        uint32_t dt_us = micros() - t0;
+        if (st != NEUROLORA_FAIL) {
+          if (st == NEUROLORA_OK_HARD) n_nl_hard++;
+          else if (st == NEUROLORA_OK_NN_SINGLE) n_nl_nn_single++;
+          else n_nl_nn_multi++;
+          Serial.printf("[NeuroLoRa] RESCUED st=%d copies=%u snr=%.2f dB rssi=%.1f dBm decode=%lu us hex=",
+                        (int)st, copies, snr_db, rssi_dbm, (unsigned long)dt_us);
+          for (int i = 0; i < (int)NEUROLORA_PAYLOAD_BYTES; i++) Serial.printf("%02X", nl_out[i]);
+          Serial.printf(" (stats H=%lu S=%lu M=%lu)\n",
+                        (unsigned long)n_nl_hard, (unsigned long)n_nl_nn_single, (unsigned long)n_nl_nn_multi);
+          int out_len = (int)NEUROLORA_PAYLOAD_BYTES;
+          if (out_len > sz) out_len = sz;
+          memcpy(bytes, nl_out, out_len);
+          len = out_len;
+          n_recv++;
+        } else {
+          Serial.printf("[NeuroLoRa] BUFFERED copy=%u snr=%.2f dB rssi=%.1f dBm decode=%lu us\n",
+                        copies, snr_db, rssi_dbm, (unsigned long)dt_us);
+          len = 0;
+          n_recv_errors++;
+        }
+      } else
+#endif
+      {
+        if (err == RADIOLIB_ERR_NONE && !lastRxHadCRC()) {
+          err = RADIOLIB_ERR_LORA_HEADER_DAMAGED;  // header says no CRC, so the payload was never checked
+        }
+        if (err != RADIOLIB_ERR_NONE) {
+#ifdef ENABLE_NEUROLORA
+          if (err == RADIOLIB_ERR_CRC_MISMATCH) {
+            Serial.printf("[MeshCore] CRC_ERR len=%d snr=%.2f dB rssi=%.1f dBm\n",
+                          len, getLastSNR(), getLastRSSI());
+          }
+#endif
+          MESH_DEBUG_PRINTLN("RadioLibWrapper: error: readData(%d)", err);
+          len = 0;
+          n_recv_errors++;
+        } else {
+#ifdef ENABLE_NEUROLORA
+          Serial.printf("[StockRX] OK len=%d snr=%.2f dB rssi=%.1f dBm hex=",
+                        len, getLastSNR(), getLastRSSI());
+          for (int i = 0; i < len && i < 24; i++) Serial.printf("%02X", bytes[i]);
+          Serial.println();
+#endif
+          n_recv++;
+        }
       }
     }
     #if defined(USE_LR2021)

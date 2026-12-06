@@ -55,4 +55,25 @@ public:
   }
 
   void doResetAGC() override { sx126xResetAGC((SX126x *)_radio, getRxBoostedGainMode()); }
+#ifdef ENABLE_NEUROLORA
+  bool setSyncWordByte(uint8_t sw) override {
+    idle();
+    int err = ((CustomSX1262 *)_radio)->setSyncWord(sw);
+    startRecv();
+    return err == RADIOLIB_ERR_NONE;
+  }
+  bool transmitNeuroLoRaFrame(const uint8_t payload16[NEUROLORA_PAYLOAD_BYTES]) override {
+    uint8_t frame38[NEUROLORA_FRAME_BYTES];
+    neurolora_encode(payload16, frame38);
+    idle();
+    _board->onBeforeTransmit();
+    ((CustomSX1262 *)_radio)->setCRC(0);
+    int err = ((CustomSX1262 *)_radio)->transmit(frame38, NEUROLORA_FRAME_BYTES);
+    ((CustomSX1262 *)_radio)->setCRC(1);
+    _board->onAfterTransmit();
+    startRecv();
+    if (err == RADIOLIB_ERR_NONE) n_sent++;
+    return err == RADIOLIB_ERR_NONE;
+  }
+#endif
 };

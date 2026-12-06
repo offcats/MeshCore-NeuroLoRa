@@ -3,6 +3,10 @@
 #include <Mesh.h>
 #include <RadioLib.h>
 
+#ifdef ENABLE_NEUROLORA
+#include <neurolora.h>
+#endif
+
 #ifdef USE_CC310_HW_CRYPTO
 #include <Adafruit_nRFCrypto.h>
 #endif
@@ -21,6 +25,10 @@ protected:
   uint16_t _num_floor_samples;
   int32_t _floor_sample_sum;
   uint8_t _preamble_sf;
+#ifdef ENABLE_NEUROLORA
+  neurolora_combiner_t _nl_combiner;
+  uint32_t n_nl_hard, n_nl_nn_single, n_nl_nn_multi;
+#endif
 
   void idle();
   void startRecv();
@@ -82,8 +90,21 @@ public:
   virtual bool supportsRxBoostedGain() const { return false; }
   virtual bool setRxBoostedGainMode(bool) { return false; }
   virtual bool getRxBoostedGainMode() const { return false; }
-  
+
   virtual bool configSideDetectors(const uint8_t sideDetSFs[], uint8_t num, float bw) { return false; }
+#ifdef ENABLE_NEUROLORA
+  virtual bool setSyncWordByte(uint8_t) { return false; }
+  virtual bool transmitNeuroLoRaFrame(const uint8_t payload16[NEUROLORA_PAYLOAD_BYTES]) { (void)payload16; return false; }
+  void resetNeuroLoRa() {
+    neurolora_combiner_init(&_nl_combiner);
+    n_nl_hard = n_nl_nn_single = n_nl_nn_multi = 0;
+  }
+  void formatNeuroLoRaStats(char *out) const {
+    sprintf(out, "NL hard=%lu nn_single=%lu nn_multi=%lu total_rx=%lu err=%lu",
+            (unsigned long)n_nl_hard, (unsigned long)n_nl_nn_single, (unsigned long)n_nl_nn_multi,
+            (unsigned long)n_recv, (unsigned long)n_recv_errors);
+  }
+#endif
 };
 
 /**

@@ -1375,6 +1375,44 @@ void MyMesh::handleCommand(uint32_t sender_timestamp, char *command, char *reply
   }
 
   // handle ACL related commands
+#ifdef ENABLE_NEUROLORA
+  if (strcmp(command, "nlstats") == 0) {
+    radio_driver.formatNeuroLoRaStats(reply);
+    return;
+  } else if (strcmp(command, "nlreset") == 0) {
+    radio_driver.resetNeuroLoRa();
+    strcpy(reply, "OK - NeuroLoRa reset");
+    return;
+  } else if (memcmp(command, "syncword ", 9) == 0) {
+    unsigned int sw = 0;
+    if (sscanf(&command[9], "%x", &sw) == 1) {
+      bool ok = radio_driver.setSyncWordByte((uint8_t)sw);
+      sprintf(reply, "SyncWord 0x%02X: %s", sw & 0xFFu, ok ? "OK" : "ERR");
+    } else {
+      strcpy(reply, "Usage: syncword 2B");
+    }
+    return;
+  } else if (memcmp(command, "tune ", 5) == 0) {
+    float freq = 868.0f, bw = 125.0f;
+    int sf = 7, cr = 5;
+    if (sscanf(&command[5], "%f,%f,%d,%d", &freq, &bw, &sf, &cr) == 4) {
+      radio_driver.setParams(freq, bw, (uint8_t)sf, (uint8_t)cr);
+      sprintf(reply, "Tuned live: %.3f MHz BW=%.1f SF=%d CR=%d", freq, bw, sf, cr);
+    } else {
+      strcpy(reply, "Usage: tune 868.825,250,9,5");
+    }
+    return;
+  } else if (memcmp(command, "nltx ", 5) == 0) {
+    uint8_t p16[NEUROLORA_PAYLOAD_BYTES];
+    memset(p16, 0, sizeof(p16));
+    size_t slen = strlen(&command[5]);
+    if (slen > NEUROLORA_PAYLOAD_BYTES) slen = NEUROLORA_PAYLOAD_BYTES;
+    memcpy(p16, &command[5], slen);
+    bool ok = radio_driver.transmitNeuroLoRaFrame(p16);
+    sprintf(reply, "NeuroLoRa TX 38B: %s", ok ? "OK" : "ERR");
+    return;
+  }
+#endif
   if (memcmp(command, "setperm ", 8) == 0) {   // format:  setperm {pubkey-hex} {permissions-int8}
     char* hex = &command[8];
     char* sp = strchr(hex, ' ');   // look for separator char
